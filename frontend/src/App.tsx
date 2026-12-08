@@ -22,6 +22,13 @@ import {
   apiFetchSections,
   apiFetchEnrollments,
   apiSyncTeam03,
+  apiCreateMeeting,
+  apiUpdateMeeting,
+  apiDeleteMeeting,
+  apiFetchRoomRequests,
+  apiCreateRoomRequest,
+  apiUpdateRoomRequestStatus,
+  apiSendEnrollmentEvent,
 } from './services/api';
 import { Sidebar } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
@@ -129,18 +136,20 @@ export function App() {
         // Silently sync latest from Team 03 in background
         await apiSyncTeam03().catch(() => { });
       }
-      const [r, m, c, s, e] = await Promise.all([
+      const [r, m, c, s, e, reqs] = await Promise.all([
         apiFetchRooms(),
         apiFetchMeetings(),
         apiFetchCourses(),
         apiFetchSections(),
         apiFetchEnrollments(),
+        apiFetchRoomRequests(),
       ]);
       if (r && r.length > 0) setRooms(r);
-      if (m && m.length > 0) setMeetings(m);
+      if (m) setMeetings(m);
       if (c && c.length > 0) setCourses(c);
       if (s && s.length > 0) setSections(s);
-      if (e && e.length > 0) setEnrollments(e);
+      if (e) setEnrollments(e);
+      if (reqs) setRoomRequests(reqs);
     } catch (err) {
       console.warn('loadAllData error:', err);
     }
@@ -332,7 +341,7 @@ export function App() {
     setRequestRoomModal({ isOpen: true, roomId });
   };
 
-  const handleSubmitRoomRequest = (data: {
+  const handleSubmitRoomRequest = async (data: {
     studentId: string;
     studentName: string;
     roomId: string;
@@ -350,13 +359,20 @@ export function App() {
       createdAt: 'วันนี้ ' + new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.',
     };
     setRoomRequests((prev) => [newReq, ...prev]);
-    logEvt('API', `POST /api/rooms/${data.roomId}/request`, newReq, 'Student submitted room booking request');
-    showToast(`ยื่นคำขอใช้ห้อง ${targetRoom?.name || ''} สำเร็จแล้ว เจ้าหน้าที่จะพิจารณาในไม่ช้า`, 'ok');
     setRequestRoomModal({ isOpen: false, roomId: '' });
+
+    const saved = await apiCreateRoomRequest(newReq);
+    logEvt(
+      'API',
+      saved ? 'POST /api/requests → 201' : 'POST /api/requests (local fallback)',
+      newReq,
+      'Student submitted room booking request'
+    );
+    showToast(`ยื่นคำขอใช้ห้อง ${targetRoom?.name || ''} สำเร็จแล้ว เจ้าหน้าที่จะพิจารณาในไม่ช้า`, 'ok');
   };
 
   // AI direct room booking request submission
-  const handleAiRequestSubmit = (data: {
+  const handleAiRequestSubmit = async (data: {
     roomId: string;
     day: Day;
     start: string;
@@ -381,25 +397,34 @@ export function App() {
       createdAt: 'วันนี้ ' + new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.',
     };
     setRoomRequests((prev) => [newReq, ...prev]);
-    logEvt('API', `POST /api/rooms/${data.roomId}/request`, newReq, 'AI Advisor booking request');
-    showToast(`ส่งคำขอใช้ห้อง ${targetRoom?.name || ''} ตามคำแนะนำของ AI สำเร็จแล้ว!`, 'ok');
     setIsAiModalOpen(false);
+
+    const saved = await apiCreateRoomRequest(newReq);
+    logEvt(
+      'API',
+      saved ? 'POST /api/requests → 201' : 'POST /api/requests (local fallback)',
+      newReq,
+      'AI Advisor booking request'
+    );
+    showToast(`ส่งคำขอใช้ห้อง ${targetRoom?.name || ''} ตามคำแนะนำของ AI สำเร็จแล้ว!`, 'ok');
   };
 
   // Staff approves student room request
-  const handleApproveRequest = (requestId: string) => {
+  const handleApproveRequest = async (requestId: string) => {
     const targetReq = roomRequests.find((r) => r.id === requestId);
     if (!targetReq) return;
 
-    // 1. Mark request as approved
+    // 1. Mark request as approved in UI & D1
     setRoomRequests((prev) =>
       prev.map((r) => (r.id === requestId ? { ...r, status: 'approved' } : r))
     );
+    await apiUpdateRoomRequestStatus(requestId, 'approved');
+    logEvt('API', `PATCH /api/requests/${requestId} → 200`, { status: 'approved' });
 
     // 2. Schedule meeting into timetable
     const newMeeting: Meeting = {
       id: `mtg_${Date.now()}`,
-      sectionId: sections[0].id,
+      sectionId: sections[0]?.id || '',
       roomId: targetReq.roomId,
       day: targetReq.day,
       start: targetReq.start,
@@ -412,22 +437,25 @@ export function App() {
   };
 
   // Staff rejects student room request with optional reason
-  const handleRejectRequest = (requestId: string, reason?: string) => {
+  const handleRejectRequest = async (requestId: string, reason?: string) => {
+    const rejectReason = reason || 'ไม่สามารถจัดสรรห้องได้ตามช่วงเวลาที่ขอ';
     setRoomRequests((prev) =>
       prev.map((r) =>
         r.id === requestId
           ? {
-            ...r,
-            status: 'rejected',
-            rejectReason: reason || 'ไม่สามารถจัดสรรห้องได้ตามช่วงเวลาที่ขอ',
-          }
+              ...r,
+              status: 'rejected',
+              rejectReason,
+            }
           : r
       )
     );
+    await apiUpdateRoomRequestStatus(requestId, 'rejected', rejectReason);
+    logEvt('API', `PATCH /api/requests/${requestId} → 200`, { status: 'rejected', rejectReason });
     showToast('ปฏิเสธคำร้องขอใช้ห้องเรียบร้อยแล้ว');
   };
 
-  const handleSaveMeeting = (data: {
+  const handleSaveMeeting = async (data: {
     id?: string;
     sectionId: string;
     roomId: string;
@@ -435,39 +463,56 @@ export function App() {
     start: string;
     end: string;
   }) => {
-    if (data.id) {
-      // Update
-      const updated = meetings.map((m) => (m.id === data.id ? { ...m, ...data } : m));
-      setMeetings(updated);
-      const m = updated.find((item) => item.id === data.id);
-      if (m) emitSchedule('updated', m);
-      logEvt('API', `PATCH /api/meetings/${data.id} → 200`, 'updated');
-      showToast('Meeting updated · schedule.changed sent', 'ok');
+    const isExisting = Boolean(data.id && meetings.some((m) => m.id === data.id));
+
+    if (isExisting && data.id) {
+      const res = await apiUpdateMeeting(data.id, data);
+      if (!res.ok || !res.data) {
+        logEvt('API', `PATCH /api/meetings/${data.id} → ${res.status}`, res.error);
+        showToast(res.error || 'Failed to update meeting in D1', 'bad');
+        return;
+      }
+      const savedMtg = res.data;
+      setMeetings((prev) => prev.map((m) => (m.id === data.id ? savedMtg : m)));
+      emitSchedule('updated', savedMtg);
+      logEvt('API', `PATCH /api/meetings/${data.id} → ${res.status}`, 'updated in D1');
+      showToast('Meeting updated in D1 · schedule.changed logged', 'ok');
     } else {
-      // Create
-      const newMtg: Meeting = {
-        id: `mtg_${String(meetings.length + 1).padStart(2, '0')}`,
+      const res = await apiCreateMeeting({
         ...data,
-      };
-      setMeetings([...meetings, newMtg]);
+        createdBy: currentUser?.id,
+      });
+      if (!res.ok || !res.data) {
+        logEvt('API', `POST /api/meetings → ${res.status}`, res.error);
+        showToast(res.error || 'Failed to create meeting in D1', 'bad');
+        return;
+      }
+      const newMtg = res.data;
+      setMeetings((prev) => [...prev, newMtg]);
       emitSchedule('created', newMtg);
-      logEvt('API', 'POST /api/meetings → 201', newMtg.id);
-      showToast('Meeting created · schedule.changed sent', 'ok');
+      logEvt('API', `POST /api/meetings → ${res.status}`, newMtg.id);
+      showToast('Meeting created in D1 · schedule.changed logged', 'ok');
     }
     setEditingMeeting({ isOpen: false, meeting: null });
   };
 
-  const handleDeleteMeeting = (id: string) => {
+  const handleDeleteMeeting = async (id: string) => {
     const m = meetings.find((x) => x.id === id);
     if (!m) return;
+    const res = await apiDeleteMeeting(id);
+    if (!res.ok && res.status !== 404) {
+      logEvt('API', `DELETE /api/meetings/${id} → ${res.status}`, res.error);
+      showToast(res.error || 'Failed to delete meeting from D1', 'bad');
+      return;
+    }
     setMeetings((prev) => prev.filter((x) => x.id !== id));
     emitSchedule('deleted', m);
-    logEvt('API', `DELETE /api/meetings/${id} → 204`, '');
-    showToast('Meeting deleted · schedule.changed sent', 'ok');
+    logEvt('API', `DELETE /api/meetings/${id} → ${res.status}`, 'deleted from D1');
+    showToast('Meeting deleted from D1 · schedule.changed logged', 'ok');
     setConfirmDeleteId(null);
   };
 
-  const handleSendEnrollment = (event: {
+  const handleSendEnrollment = async (event: {
     event_id: string;
     student_id: string;
     section_id: string;
@@ -487,6 +532,7 @@ export function App() {
     }
 
     setSeenEventIds((prev) => new Set(prev).add(event.event_id));
+    await apiSendEnrollmentEvent(event);
 
     setEnrollments((prev) => {
       const ex = prev.find(

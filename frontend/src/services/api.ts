@@ -1,4 +1,4 @@
-import { Course, Day, Enrollment, Meeting, Room, Section, User } from '../types';
+import { Course, Day, Enrollment, Meeting, Room, RoomRequest, Section, User } from '../types';
 
 export const API_BASE = import.meta.env.VITE_API_URL || 'https://timetable-room-api.6731503021.workers.dev';
 
@@ -161,6 +161,33 @@ export const color = (c: Course) => ({
   tx: `hsl(${c.hue} 55% var(--txl))`,
 });
 
+export const DAY_SHORT_TO_FULL: Record<Day, string> = {
+  Mon: 'Monday',
+  Tue: 'Tuesday',
+  Wed: 'Wednesday',
+  Thu: 'Thursday',
+  Fri: 'Friday',
+  Sat: 'Saturday',
+  Sun: 'Sunday',
+};
+
+export const DAY_FULL_TO_SHORT: Record<string, Day> = {
+  Monday: 'Mon',
+  Tuesday: 'Tue',
+  Wednesday: 'Wed',
+  Thursday: 'Thu',
+  Friday: 'Fri',
+  Saturday: 'Sat',
+  Sunday: 'Sun',
+  Mon: 'Mon',
+  Tue: 'Tue',
+  Wed: 'Wed',
+  Thu: 'Thu',
+  Fri: 'Fri',
+  Sat: 'Sat',
+  Sun: 'Sun',
+};
+
 // ---------------------------------------------------------------------------
 // Live API Client Layer (Connected to Cloudflare Workers + D1 Backend)
 // ---------------------------------------------------------------------------
@@ -169,8 +196,8 @@ export async function apiFetchRooms(): Promise<Room[]> {
     const res = await fetch(`${API_BASE}/api/rooms`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
-    if (json.data && Array.isArray(json.data) && json.data.length > 0) {
-      const apiRooms: Room[] = json.data.map((r: any) => ({
+    if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+      return json.data.map((r: any) => ({
         id: r.id,
         name: r.name,
         type: r.room_type || r.type || 'ห้องบรรยาย',
@@ -183,10 +210,6 @@ export async function apiFetchRooms(): Promise<Room[]> {
           ? JSON.parse(r.features)
           : ['โปรเจกเตอร์', 'Wi-Fi'],
       }));
-      const merged = new Map<string, Room>();
-      INITIAL_ROOMS.forEach((r) => merged.set(r.id, r));
-      apiRooms.forEach((r) => merged.set(r.id, r));
-      return Array.from(merged.values());
     }
   } catch (err) {
     console.info('apiFetchRooms fallback to initial seed:', err);
@@ -199,35 +222,17 @@ export async function apiFetchMeetings(): Promise<Meeting[]> {
     const res = await fetch(`${API_BASE}/api/meetings`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
-    if (json.data && Array.isArray(json.data) && json.data.length > 0) {
-      const dayMap: Record<string, Day> = {
-        Monday: 'Mon',
-        Tuesday: 'Tue',
-        Wednesday: 'Wed',
-        Thursday: 'Thu',
-        Friday: 'Fri',
-        Saturday: 'Sat',
-        Sunday: 'Sun',
-        Mon: 'Mon',
-        Tue: 'Tue',
-        Wed: 'Wed',
-        Thu: 'Thu',
-        Fri: 'Fri',
-        Sat: 'Sat',
-        Sun: 'Sun',
-      };
-      const apiMeetings: Meeting[] = json.data.map((m: any) => ({
-        id: m.id,
-        sectionId: m.section_id || m.sectionId,
-        roomId: m.room_id || m.roomId,
-        day: dayMap[m.day_of_week] || 'Mon',
-        start: m.start_time || m.start,
-        end: m.end_time || m.end,
-      }));
-      const merged = new Map<string, Meeting>();
-      INITIAL_MEETINGS.forEach((m) => merged.set(m.id, m));
-      apiMeetings.forEach((m) => merged.set(m.id, m));
-      return Array.from(merged.values());
+    if (json.success && Array.isArray(json.data)) {
+      return json.data
+        .filter((m: any) => !m.status || m.status === 'active')
+        .map((m: any) => ({
+          id: m.id,
+          sectionId: m.section_id || m.sectionId,
+          roomId: m.room_id || m.roomId,
+          day: DAY_FULL_TO_SHORT[m.day_of_week] || 'Mon',
+          start: m.start_time || m.start,
+          end: m.end_time || m.end,
+        }));
     }
   } catch (err) {
     console.info('apiFetchMeetings fallback to initial seed:', err);
@@ -240,8 +245,8 @@ export async function apiFetchCourses(): Promise<Course[]> {
     const res = await fetch(`${API_BASE}/api/sections/courses/all`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
-    if (json.data && Array.isArray(json.data) && json.data.length > 0) {
-      const apiCourses: Course[] = json.data.map((c: any) => ({
+    if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+      return json.data.map((c: any) => ({
         id: c.id,
         code: c.course_code,
         name: c.course_name,
@@ -249,10 +254,6 @@ export async function apiFetchCourses(): Promise<Course[]> {
         hue: getCourseHue(c.course_code),
         instructor: c.department ? `ภาควิชา ${c.department}` : 'อาจารย์ประจำวิชา',
       }));
-      const merged = new Map<string, Course>();
-      INITIAL_COURSES.forEach((c) => merged.set(c.id, c));
-      apiCourses.forEach((c) => merged.set(c.id, c));
-      return Array.from(merged.values());
     }
   } catch (err) {
     console.info('apiFetchCourses fallback to initial seed:', err);
@@ -265,18 +266,14 @@ export async function apiFetchSections(): Promise<Section[]> {
     const res = await fetch(`${API_BASE}/api/sections`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
-    if (json.data && Array.isArray(json.data) && json.data.length > 0) {
-      const apiSections: Section[] = json.data.map((s: any) => ({
+    if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+      return json.data.map((s: any) => ({
         id: s.id,
         courseId: s.course_id,
         no: String(s.section_number).padStart(2, '0'),
         capacity: Number(s.capacity) || 40,
         base: Number(s.enrolled_count) || 0,
       }));
-      const merged = new Map<string, Section>();
-      INITIAL_SECTIONS.forEach((s) => merged.set(s.id, s));
-      apiSections.forEach((s) => merged.set(s.id, s));
-      return Array.from(merged.values());
     }
   } catch (err) {
     console.info('apiFetchSections fallback to initial seed:', err);
@@ -289,17 +286,12 @@ export async function apiFetchEnrollments(): Promise<Enrollment[]> {
     const res = await fetch(`${API_BASE}/api/enrollments`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
-    if (json.data && Array.isArray(json.data) && json.data.length > 0) {
-      const apiEnrollments: Enrollment[] = json.data.map((e: any) => ({
-        id: e.id,
+    if (json.success && Array.isArray(json.data)) {
+      return json.data.map((e: any) => ({
         student: e.student_id,
         section: e.section_id,
         status: e.status === 'enrolled' ? 'enrolled' : 'dropped',
       }));
-      const merged = new Map<string, Enrollment>();
-      INITIAL_ENROLLMENTS.forEach((e) => merged.set(`${e.student}_${e.section}`, e));
-      apiEnrollments.forEach((e) => merged.set(`${e.student}_${e.section}`, e));
-      return Array.from(merged.values());
     }
   } catch (err) {
     console.info('apiFetchEnrollments fallback to initial seed:', err);
@@ -380,6 +372,212 @@ export async function apiSyncTeam03() {
     return await res.json();
   } catch (err) {
     console.warn('apiSyncTeam03 network error:', err);
+    return null;
+  }
+}
+
+export async function apiCreateMeeting(params: {
+  id?: string;
+  sectionId: string;
+  roomId: string;
+  day: Day;
+  start: string;
+  end: string;
+  createdBy?: string;
+}): Promise<{ ok: boolean; status: number; data?: Meeting; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/meetings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: params.id,
+        section_id: params.sectionId,
+        room_id: params.roomId,
+        day_of_week: DAY_SHORT_TO_FULL[params.day] || 'Monday',
+        start_time: params.start,
+        end_time: params.end,
+        created_by: params.createdBy,
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return { ok: false, status: res.status, error: json.error || `HTTP ${res.status}` };
+    }
+    const d = json.data;
+    return {
+      ok: true,
+      status: res.status,
+      data: {
+        id: d.id,
+        sectionId: d.section_id || params.sectionId,
+        roomId: d.room_id || params.roomId,
+        day: DAY_FULL_TO_SHORT[d.day_of_week] || params.day,
+        start: d.start_time || params.start,
+        end: d.end_time || params.end,
+      },
+    };
+  } catch (err: any) {
+    return { ok: false, status: 0, error: err?.message || 'Network error' };
+  }
+}
+
+export async function apiUpdateMeeting(
+  id: string,
+  params: {
+    sectionId: string;
+    roomId: string;
+    day: Day;
+    start: string;
+    end: string;
+  }
+): Promise<{ ok: boolean; status: number; data?: Meeting; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/meetings/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        section_id: params.sectionId,
+        room_id: params.roomId,
+        day_of_week: DAY_SHORT_TO_FULL[params.day] || 'Monday',
+        start_time: params.start,
+        end_time: params.end,
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return { ok: false, status: res.status, error: json.error || `HTTP ${res.status}` };
+    }
+    const d = json.data;
+    return {
+      ok: true,
+      status: res.status,
+      data: {
+        id: d.id,
+        sectionId: d.section_id || params.sectionId,
+        roomId: d.room_id || params.roomId,
+        day: DAY_FULL_TO_SHORT[d.day_of_week] || params.day,
+        start: d.start_time || params.start,
+        end: d.end_time || params.end,
+      },
+    };
+  } catch (err: any) {
+    return { ok: false, status: 0, error: err?.message || 'Network error' };
+  }
+}
+
+export async function apiDeleteMeeting(
+  id: string
+): Promise<{ ok: boolean; status: number; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/meetings/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return { ok: false, status: res.status, error: json.error || `HTTP ${res.status}` };
+    }
+    return { ok: true, status: res.status };
+  } catch (err: any) {
+    return { ok: false, status: 0, error: err?.message || 'Network error' };
+  }
+}
+
+export async function apiFetchRoomRequests(): Promise<RoomRequest[] | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/requests`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = await res.json();
+    if (json.success && Array.isArray(json.data)) {
+      return json.data.map((r: any) => ({
+        id: r.id,
+        studentId: r.student_id,
+        studentName: r.student_name,
+        department: r.department || undefined,
+        roomId: r.room_id,
+        day: DAY_FULL_TO_SHORT[r.day_of_week] || 'Mon',
+        start: r.start_time,
+        end: r.end_time,
+        purpose: r.purpose,
+        attendees: Number(r.attendees) || 1,
+        status: r.status,
+        rejectReason: r.reject_reason || undefined,
+        createdAt: r.created_at || '',
+      }));
+    }
+  } catch (err) {
+    console.info('apiFetchRoomRequests fallback to local state:', err);
+  }
+  return null;
+}
+
+export async function apiCreateRoomRequest(req: RoomRequest): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: req.id,
+        student_id: req.studentId,
+        student_name: req.studentName,
+        department: req.department,
+        room_id: req.roomId,
+        day_of_week: DAY_SHORT_TO_FULL[req.day] || 'Monday',
+        start_time: req.start,
+        end_time: req.end,
+        purpose: req.purpose,
+        attendees: req.attendees,
+        created_at: req.createdAt,
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    return Boolean(res.ok && json.success);
+  } catch (err) {
+    console.warn('apiCreateRoomRequest network error:', err);
+    return false;
+  }
+}
+
+export async function apiUpdateRoomRequestStatus(
+  id: string,
+  status: 'approved' | 'rejected',
+  rejectReason?: string
+): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/requests/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status, reject_reason: rejectReason }),
+    });
+    const json = await res.json().catch(() => ({}));
+    return Boolean(res.ok && json.success);
+  } catch (err) {
+    console.warn('apiUpdateRoomRequestStatus network error:', err);
+    return false;
+  }
+}
+
+export async function apiSendEnrollmentEvent(event: {
+  event_id: string;
+  student_id: string;
+  section_id: string;
+  action: 'enrolled' | 'dropped' | 'withdrawn';
+}) {
+  try {
+    const res = await fetch(`${API_BASE}/api/enrollments/event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        event_id: event.event_id,
+        event_name: 'enrollment.changed',
+        student_id: event.student_id,
+        section_id: event.section_id,
+        action: event.action,
+        timestamp: new Date().toISOString(),
+      }),
+    });
+    return await res.json();
+  } catch (err) {
+    console.warn('apiSendEnrollmentEvent network error:', err);
     return null;
   }
 }

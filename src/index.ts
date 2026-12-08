@@ -9,6 +9,7 @@ import conflicts from './routes/conflicts';
 import users from './routes/users';
 import enrollments from './routes/enrollments';
 import sync from './routes/sync';
+import requests from './routes/requests';
 
 const app = new Hono<{ Bindings: Bindings }>();
 
@@ -70,6 +71,11 @@ app.get('/api', (c) => {
         list: 'GET /api/enrollments',
         create: 'POST /api/enrollments',
         event_hook: 'POST /api/enrollments/event'
+      },
+      requests: {
+        list: 'GET /api/requests',
+        create: 'POST /api/requests',
+        decide: 'PATCH /api/requests/:id'
       }
     }
   });
@@ -104,6 +110,7 @@ app.route('/api/users', users);
 app.route('/api/enrollments', enrollments);
 app.route('/api/sync', sync);
 app.route('/api/webhooks', sync);
+app.route('/api/requests', requests);
 
 // 404 Handler - Fallback to ASSETS for SPA client routing if not an /api route
 app.notFound(async (c) => {
